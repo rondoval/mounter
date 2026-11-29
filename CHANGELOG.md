@@ -11,6 +11,70 @@ anything worth sending back has to be ported by hand.
 Releases are newest first, each in the same groups: Added, Changed, Fixed,
 Removed, Internal (code structure, no change in behaviour).
 
+## v2.0
+
+### Added
+
+- **The shared SCSI target** (`scsi/scsi_target.h`, `SCSI_SOURCES`):
+  the `HD_SCSICMD` emulation of a direct-access disk, for every host's own
+  units as well as the virtual drives. The host describes the unit
+  (`struct ScsiTarget`: blocks, block size, identity, an optional geometry,
+  flags, UNMAP limit; `TARGET_THIN_PROVISIONED` makes VPD B2h say thin
+  provisioned, else it says resource provisioned) and
+  keeps its sense data; `ScsiTargetCommand()` answers the command or hands back
+  one block operation (read, write, flush, unmap) for the host's I/O, and
+  `ScsiTargetDone()` finishes it. Every outcome sets `scsi_Actual`,
+  `scsi_CmdActual`, `scsi_Status`, the autosense data and `io_Error`
+  (`HFERR_BadStatus` on CHECK CONDITION). Emulated: TEST UNIT READY, REQUEST
+  SENSE, INQUIRY with the VPD pages 00h, 80h, 83h, B0h and B2h, MODE SENSE (6)
+  and (10) pages 3, 4 and 3Fh with a block descriptor and page control, READ
+  CAPACITY (10) and (16) with PMI, READ, WRITE, WRITE AND VERIFY and VERIFY in
+  every length, SYNCHRONIZE CACHE (10) and (16), UNMAP, START STOP UNIT and
+  PREVENT ALLOW MEDIUM REMOVAL. README section 6.
+- **The shared geometry** (`geometry/chs_geometry.h`, `GEOMETRY_SOURCES`):
+  `ChsFromBlocks()` gives a medium with no geometry of its own one that fits
+  every place it goes (heads and sectors in a byte, cylinders in 24 bits), with
+  every cylinder a multiple of 4 KiB, and no block past the last cylinder
+  wherever the size allows: every disk, SD card and CF card size modelled gets
+  an exact geometry; an arbitrary size up to 2 TiB loses at most a few dozen
+  blocks. Standard floppy sizes get their real geometry. It depends on the size
+  alone, so a medium has the same geometry on every host. README section 6.
+- **Unit tests** (`tests/run.sh`): the geometry rule against a golden
+  table, its invariants over generated media and an exhaustive oracle; every
+  command of the SCSI target, its outcomes and its wire offsets. Built for the
+  host with sanitizers, and for the 68k (`--m68k`, run under vamos).
+
+### Changed
+
+- **The sources are in four directories**, one per component with its public
+  header: `mount/` (`mounter.h`, `MountDrive()`), `geometry/`
+  (`chs_geometry.h`), `scsi/` (`scsi_target.h`) and `vdrive/` (`vdrive.h`);
+  the unit tests in `tests/`. Hosts include the headers by their path
+  (`mount/mounter.h`, `vdrive/vdrive.h`) and list each component they use:
+  `${MOUNTER_SOURCES}`, `${GEOMETRY_SOURCES}`, `${SCSI_SOURCES}` (needs the
+  geometry), `${VDRIVE_SOURCES}` (needs all three). README section 3.
+- **The virtual drives' `HD_SCSICMD` is the shared target's.** A client now
+  sees the VPD pages above (EVPD was refused), a block descriptor in MODE SENSE
+  unless DBD is set, changeable values (all zero) and saved values refused,
+  REQUEST SENSE refusing descriptor format, and invalid field in CDB, not
+  invalid operation code, for a service action other than READ CAPACITY(16).
+- **The virtual drives' geometry is the shared one**, where it was 128 heads of
+  64 sectors (or one block per cylinder below 8192 blocks), leaving up to 8191
+  blocks past the last cylinder. Existing RDBs are not affected: they carry
+  their own geometry, and the blocks do not move.
+
+### Fixed
+
+- **HDToolBox 3.9 can read and write a virtual drive.** The virtual drives
+  refused an `HD_SCSICMD` whose `io_Length` was less than a `struct SCSICmd`,
+  with `IOERR_BADLENGTH`; hdwrench.library sets it to the CDB's length on every
+  block read and write. `io_Length` is no longer looked at.
+
+### Removed
+
+- `vdrive_scsi.h`: the wire formats are `scsi/scsi_wire.h`; `vd_cdb_range()`
+  and the `VD_SENSE_*` values are `ScsiCdbRange()` and `enum ScsiSense`.
+
 ## v1.2
 
 ### Fixed
