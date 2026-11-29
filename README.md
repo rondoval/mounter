@@ -10,7 +10,9 @@ what the system boots from, and from a hotplug driver on a running system.
 This is the `neptune-fixes` fork of the a4091-software mounter by Toni Wilen,
 Stefan Reinauer and Matt Harlum. It serves the Neptune USB stack's
 `massstorage.class` (`usbscsi.device`) and the Emu68 driver stack's
-`nvme.device`, and no longer tracks upstream. [CHANGELOG.md](CHANGELOG.md) has
+`nvme.device`, and no longer tracks upstream. Beside the mounter itself it
+carries what those block devices share: the virtual drives' device, the SCSI
+target their units emulate, and the geometry they report. [CHANGELOG.md](CHANGELOG.md) has
 its history, [ARCHITECTURE.md](ARCHITECTURE.md) how it works inside.
 
 ## 1. What it mounts
@@ -62,11 +64,20 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/mounter/mounter.cmake)
 add_executable(mydriver.device ... ${MOUNTER_SOURCES})
 ```
 
-`MOUNTER_SOURCES` is every source, `bootpoint.S` included;
-`MOUNTER_C_SOURCES` is the C files alone, for per-file compile options. A host
-that serves virtual drives (section 5) adds `VDRIVE_SOURCES` as well, all C
-files. Add the mounter's directory to the include path and include
-`mounter.h`.
+Four components, each in a directory of its own with its public header:
+
+| Directory | Header | What | Sources | Needs |
+|---|---|---|---|---|
+| `mount/` | `mounter.h` | `MountDrive()`, sections 1 to 4 | `MOUNTER_SOURCES` | — |
+| `geometry/` | `chs_geometry.h` | the geometry a block device reports, section 6 | `GEOMETRY_SOURCES` | — |
+| `scsi/` | `scsi_target.h` | the `HD_SCSICMD` target, section 6 | `SCSI_SOURCES` | geometry |
+| `vdrive/` | `vdrive.h` | the virtual drives' device, section 5 | `VDRIVE_SOURCES` | mount, geometry, scsi |
+
+A host lists the components it uses and what they need. `MOUNTER_SOURCES`
+includes `bootpoint.S`; `MOUNTER_C_SOURCES` is its C files alone, for per-file
+compile options; the other lists are C files only. Add the mounter's directory
+to the include path and include each header by its path from there
+(`mount/mounter.h`), or by its whole path from the host's own directory.
 
 The mounter keeps no writable globals, so it links into a ROM module as it is.
 It builds warning-free with `-Wall -Wextra -Wconversion -Wsign-conversion
@@ -153,13 +164,13 @@ what it mounts then can boot. If `res->deferred` is nonzero, call again once
 DOS is up; volumes already mounted are left alone, the deferred ones mount. A
 hotplug driver simply calls it whenever a medium arrives.
 
-## 5. Virtual drives (`vdrive.h`)
+## 5. Virtual drives (`vdrive/vdrive.h`)
 
 A virtual drive is a partition holding a whole RDB disk: the RDB sits in its
 first blocks, and every block number inside counts from the partition start.
 The host serves each one as a unit of a separate exec device, addressed from
 its first block, so the same volumes read alike here and on Emu68.
-`vdrive.h` documents the calls.
+`vdrive/vdrive.h` documents the calls.
 
 **One device per host.** The host names it (`nvmevd.device`,
 `usbscsivd.device`) and keeps a `struct VDrive *`, NULL until
@@ -221,7 +232,53 @@ them from one task at a time.
 
 How the device works inside is in ARCHITECTURE.md section 9.
 
-## 6. License
+## 6. The SCSI target and the geometry (`scsi/`, `geometry/`)
+
+`scsi/scsi_target.h` is the `HD_SCSICMD` emulation of a direct-access disk,
+the one the virtual drives use; a host with no SCSI of its own (an NVMe
+namespace) uses it for its units, and one that passes SCSI through (USB) for
+the commands its device cannot answer. `geometry/chs_geometry.h` is the geometry
+every such unit reports. Neither does I/O, allocates or keeps state, so both
+are callable from any task, and ROM-clean.
+
+**The target.** Per command the host describes the unit in a
+`struct ScsiTarget`: blocks, block shift, an identity (`ScsiIdentitySet()`
+fills the INQUIRY strings from C strings), the geometry it reports (NULL: the
+shared rule's; a host whose device has an exact geometry of its own passes
+that), flags (`TARGET_ONLINE`, `TARGET_REMOVABLE`, `TARGET_WRITE_PROTECTED`,
+and `TARGET_THIN_PROVISIONED` for a unit whose blocks may lack backing storage,
+which VPD B2h then reports; without it a unit with UNMAP is resource provisioned),
+its preferred transfer and how many UNMAP descriptors it takes (0: none). It keeps the unit's
+`enum ScsiSense`, which REQUEST SENSE returns: SENSE_NONE at first.
+
+- `ScsiTargetCommand(target, &sense, io, &transfer)` with `io_Data` a
+  `struct SCSICmd`, checked for NULL. Do not check `io_Length`: HDToolBox 3.9's
+  hdwrench.library sets it to the CDB's length, and a host refusing that never
+  hands it a block. `TARGET_DONE`: the command is finished, reply it.
+  `TARGET_TRANSFER`: do the block operation in `transfer` (read or write
+  `blocks` at `lba` with `data`, flush, or unmap the checked `descriptors`),
+  then finish it.
+- `ScsiTargetDone(&sense, io, outcome)` finishes every transfer: `SENSE_NONE`
+  for success, else the failure's sense, `ScsiSenseOf(operation, io_Error)`
+  for a trackdisk or exec error. `scsi_Actual` holds the transfer's full
+  length from `ScsiTargetCommand()` on; a host that moved less sets it first.
+  An aborted request is the host's to end: `io_Error` `IOERR_ABORTED`, no sense.
+- `ScsiCdbRange()` decodes the block range of a READ, WRITE, VERIFY or WRITE
+  SAME, as the parent fence does; `ScsiCheckCondition()` sets CHECK CONDITION
+  and the autosense data alone.
+
+**The geometry.** `ChsFromBlocks(blocks, blockSize, &chs)` gives cylinders,
+heads and sectors for a medium of that size, and returns the blocks left past
+the last cylinder; `ChsToDriveGeometry()` fills a `DriveGeometry` from it. A
+host reports it in `TD_GETGEOMETRY`; the target gives it in MODE SENSE pages 3
+and 4 and as READ CAPACITY's track size under PMI. The rule, and why, is
+ARCHITECTURE.md section 10.
+
+**Tests.** `tests/run.sh` builds and runs the unit tests for the host
+(gcc, sanitizers; the NDK 3.2 headers from `$NDK_INCLUDE`, else from the
+toolchain image), `run.sh --m68k` for the 68k under vamos.
+
+## 7. License
 
 BSD-2-Clause; the full text is in [LICENSE](LICENSE), and every source file
 carries an `SPDX-License-Identifier` line.

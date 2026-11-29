@@ -155,41 +155,22 @@ void vd_unit_view(struct VDrive *device, const struct VDUnit *unit, struct VDVie
 	Permit();
 }
 
-/* The geometry brcm-emmc.device gives a virtual drive. */
-#define GEOMETRY_HEADS          128
-#define GEOMETRY_TRACK_SECTORS  64
-#define GEOMETRY_CYLINDER       (GEOMETRY_HEADS * GEOMETRY_TRACK_SECTORS)
-
 /**
  * vd_unit_geometry() - Build the geometry a virtual unit reports.
  * @view:     the unit's view (vd_unit_view())
  * @geometry: written in full
  *
- * As brcm-emmc does: GEOMETRY_HEADS heads of GEOMETRY_TRACK_SECTORS sectors, or
- * a flat one block a cylinder for drives too small to fill one such cylinder.
- * dg_Cylinders leaves out the blocks past the last whole cylinder;
- * dg_TotalSectors counts them. MEMF_PUBLIC buffers, DG_DIRECT_ACCESS,
- * DGF_REMOVABLE when the parent is removable.
+ * ChsFromBlocks()'s geometry for the view's length and block size, as every
+ * host's own units report; MEMF_PUBLIC buffers, DG_DIRECT_ACCESS, DGF_REMOVABLE
+ * when the parent is removable.
  */
 void vd_unit_geometry(const struct VDView *view, struct DriveGeometry *geometry)
 {
 	memset(geometry, 0, sizeof(*geometry));
-	geometry->dg_SectorSize = 1UL << view->blockShift;
-	geometry->dg_TotalSectors = view->length;
-	if (view->length >= GEOMETRY_CYLINDER)
-	{
-		geometry->dg_Heads = GEOMETRY_HEADS;
-		geometry->dg_TrackSectors = GEOMETRY_TRACK_SECTORS;
-		geometry->dg_CylSectors = GEOMETRY_CYLINDER;
-		geometry->dg_Cylinders = view->length / GEOMETRY_CYLINDER;
-	}
-	else
-	{
-		geometry->dg_Heads = 1;
-		geometry->dg_TrackSectors = 1;
-		geometry->dg_CylSectors = 1;
-		geometry->dg_Cylinders = view->length;
-	}
+	const ULONG blockSize = 1UL << view->blockShift;
+	struct ChsGeometry chs;
+	ChsFromBlocks(view->length, blockSize, &chs);
+	ChsToDriveGeometry(&chs, view->length, blockSize, geometry);
 	geometry->dg_BufMemType = MEMF_PUBLIC;
 	geometry->dg_DeviceType = DG_DIRECT_ACCESS;
 	geometry->dg_Flags = view->removable ? DGF_REMOVABLE : 0;

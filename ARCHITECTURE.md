@@ -6,8 +6,23 @@ opens with what it holds, and each function's contract is its kernel-doc.
 
 ## 1. Units
 
-Nine source files, each with one job, and calls that go one way: down. The
-virtual-drive device has six more, in section 9.
+Four components, each in a directory, with calls that go one way: `vdrive/`
+uses the other three, `scsi/` uses `geometry/`, and `mount/` and `geometry/`
+use none. `tests/` holds the unit tests of the two that run without exec.
+
+```mermaid
+flowchart TD
+    vdrive["vdrive/<br/>virtual-drive device"]
+    mount["mount/<br/>the mounter"]
+    scsi["scsi/<br/>SCSI target"]
+    geometry["geometry/<br/>the geometry rule"]
+    vdrive --> mount & scsi & geometry
+    scsi --> geometry
+```
+
+The mounter itself, `mount/`, is nine source files, each with one job, and
+calls that go one way: down. The virtual-drive device has six, in section 9,
+and the SCSI target and the geometry three, in section 10.
 
 | Unit | Job |
 |---|---|
@@ -32,7 +47,7 @@ flowchart TD
     volume["mounter_volume.c<br/>volume to DOS device"]
     fs["mounter_fs.c<br/>filesystems"]
     io["mounter_io.c<br/>block reads, scratch sectors"]
-    vdrive["vdrive*.c<br/>virtual-drive device"]
+    vdrive["vdrive/<br/>virtual-drive device"]
     entry --> table & rdb & legacy & cd & fs
     cd --> rdb
     rdb --> table & hunk & volume & fs
@@ -293,7 +308,7 @@ mounter is the listing of a unit's virtual drives:
 | `vdrive_fence.c` | The host's write checks on a parent unit |
 | `vdrive_device.c` | The exec device: making it, its vectors, the trackdisk commands |
 | `vdrive_forward.c` | The requests sent to the parent, and their completion when the host hands them back |
-| `vdrive_scsi.c` | The SCSI target behind `HD_SCSICMD`, and the CDB decoder the fence shares |
+| `vdrive_scsi.c` | A unit's `HD_SCSICMD`: the shared SCSI target (section 10) over the unit's view, its block operations drafted for the parent |
 | `vdrive_unit.c` | Parent records and units: made, looked up, read, freed |
 
 ```mermaid
@@ -302,19 +317,21 @@ flowchart TD
     fence["vdrive_fence.c<br/>write checks"]
     dev["vdrive_device.c<br/>exec device"]
     fwd["vdrive_forward.c<br/>to the parent and back"]
-    scsi["vdrive_scsi.c<br/>SCSI target"]
+    scsi["vdrive_scsi.c<br/>a unit's SCSI target"]
     unit["vdrive_unit.c<br/>parents and units"]
     entry["mounter.c<br/>virtual-drive listing"]
+    target["scsi/, geometry/<br/>shared SCSI target and geometry"]
     life --> entry & dev & unit
-    fence --> scsi & unit
+    fence --> target & unit
     dev --> fwd & scsi & unit
-    fwd --> scsi
-    scsi --> unit
+    fwd --> scsi & target
+    scsi --> target
+    unit --> target
 ```
 
 `vdrive_internal.h` carries the records the units share and states the locking
-once; `vdrive_scsi.h` lays out the SCSI CDBs, parameter lists and responses as
-packed structures, which on a 68k read and write as they are. One lock guards
+once; `../scsi/scsi_wire.h` lays out the SCSI CDBs, parameter lists and responses
+as packed structures, which on a 68k read and write as they are. One lock guards
 all the device's state: `Forbid()`, which on a PiStorm costs no access across
 the Amiga bus where `Disable()` costs two. It is enough because nothing in the
 device runs at interrupt level: rescans, change interrupts, the write checks,
@@ -359,10 +376,10 @@ device's own would have cost a task switch, about as much. A write check on a
 parent unit costs 0.2–0.3 µs, and nothing at all while no unit has a virtual
 drive.
 
-**Answered locally:** geometry, the change count and change interrupts,
-`NSCMD_DEVICEQUERY`, and enough of `HD_SCSICMD` for HDToolBox (INQUIRY, READ
-CAPACITY, MODE SENSE pages 3 and 4, the READ, WRITE and VERIFY variants as
-forwarded requests, SYNCHRONIZE CACHE as an update). The last close of a unit
+**Answered locally:** geometry (section 10), the change count and change
+interrupts, `NSCMD_DEVICEQUERY`, and `HD_SCSICMD` through the shared target
+(section 10): its READ and WRITE variants go to the parent as forwarded
+requests, SYNCHRONIZE CACHE as an update. The last close of a unit
 sends the parent a `CMD_UPDATE`.
 
 **Write protection.** The blocks of a virtual drive with a unit are reachable
@@ -375,3 +392,81 @@ own forwarded requests, known by their reply port, pass. The check runs under `F
 since a refresh may change the ranges while the parent's I/O task asks. A
 medium that cannot be read takes the units offline but keeps the protection:
 nothing says the blocks stopped being virtual drives.
+
+## 10. The SCSI target and the geometry
+
+`scsi/` is the `HD_SCSICMD` emulation every Emu68 block device shares, and
+`geometry/` the geometry they report:
+nvme.device's units, both virtual-drive devices, and usbscsi.device for what
+its devices cannot answer. One target, so a client sees the same disk behind
+each, and one place where the HD_SCSICMD contract is kept.
+
+| Unit | Job |
+|---|---|
+| `scsi/scsi_wire.h` | The SCSI wire formats, packed and in the 68k's byte order |
+| `scsi/scsi_target.c` | The emulated commands, as a table of handlers, and the completion every outcome goes through |
+| `scsi/scsi_cdb.c` | CDB decoding: lengths, the block-addressing opcodes, their range |
+| `scsi/scsi_inquiry.c` | REQUEST SENSE, INQUIRY and the VPD pages |
+| `scsi/scsi_mode.c` | MODE SENSE with the geometry pages, READ CAPACITY 10/16 |
+| `scsi/scsi_block.c` | READ, WRITE, VERIFY, SYNCHRONIZE CACHE and UNMAP, handed to the host |
+| `scsi/scsi_target_internal.h` | What those files share: the command under emulation, the outcomes, the handlers' prototypes; not for hosts |
+| `geometry/chs_geometry.c` | The geometry rule, which `TD_GETGEOMETRY` reports on every host as well |
+
+**No I/O, no state.** The target decides; the host does. A command is answered
+from the host's description of the unit, or handed back as one block operation
+for the host's own I/O, so the same code serves a host that submits NVMe
+commands, one that forwards trackdisk requests and one that passes SCSI to a
+USB device. The unit's sense data is the host's, passed in. Nothing is
+allocated or kept, so the target is ROM-clean and runs in whichever task the
+host calls it from.
+
+**One completion.** HD_SCSICMD's clients read `scsi_Actual`, `scsi_Status` and
+the sense data, not only `io_Error`: HDToolBox 3.9 (hdwrench.library) takes a
+block read only with `scsi_Actual` of 512 or more and status 0. nvme.device
+before 1.9 never set `scsi_Actual` on its transfers, and no RDB was ever read
+back (driver stack issue #25). So every outcome ends in `ScsiTargetDone()`,
+the target's own and every transfer the host finishes; `ScsiTargetCommand()`
+sets `scsi_Actual` to a transfer's full length before handing it over, so a
+host that cannot count bytes still reports them.
+
+**The geometry rule.** A disk that has no geometry of its own still needs one:
+HDToolBox builds a drive type from MODE SENSE and READ CAPACITY, and
+partitions in whole cylinders, which the RDB then records. The rule, in order:
+
+- every field fits every place it goes: heads and sectors in a byte (MODE
+  SENSE pages 4 and 5), cylinders in 24 bits (page 4), so the geometry covers
+  up to about 557 TB of 512-byte blocks;
+- a cylinder is a multiple of 4 KiB, so every cylinder boundary, and so every
+  partition HDToolBox lays out, is 4 KiB-aligned; HDToolBox 3.2 rounds the
+  blocks per cylinder of a disk over 2^23 blocks down to a multiple of 8
+  (its release notes), which then changes nothing;
+- no block past the last cylinder wherever the size has such a divisor; every
+  IDEMA disk size, SD card size, CF card with 16 heads and virtual drive sized
+  in MiB modelled gets one;
+- the most alignment up to 1 MiB, for flash erase blocks;
+- the largest cylinder up to 4 MiB that leaves at least 1024 cylinders, so a
+  small card still partitions finely and the RDB's reserved cylinders stay
+  small;
+- sectors per track nearest 64; standard floppy sizes as those floppies.
+
+A size with no fitting divisor (2 × a large prime) cannot be exact within 2^24
+cylinders, and alignment comes before exactness: a count that is not a multiple
+of 8 gives up its remainder. Exact but unaligned would lose more: HDToolBox
+3.2's rounding cuts thousands of blocks off such a cylinder. On arbitrary sizes
+the loss stays at 7 blocks below 64 GiB, a few dozen up to 2 TiB.
+
+**Cost.** The search tries each cylinder size in 4 KiB steps up to 255 × 255
+blocks, at most about 8,100, one division each; it stops at the cap once it has
+an exact size (about 1,000 sizes for an IDEMA disk). Each size that ranks
+better is split into a track size by searching outward from 64, a few
+divisions. Measured on an emulated 68020 (vamos, `-m68020 -O3`): a 256 GB disk
+takes 0.4 M cycles exactly sized and 3.2 M at worst, 0.23 s at 14 MHz; above
+2 TiB every division is 64-bit in software, 7.2 M cycles, 0.5 s. usbscsi.device
+computes it once per medium; nvme.device and the virtual drives, under Emu68,
+per request, in well under a millisecond.
+
+**Tests.** The rule has a golden table, invariants over generated media
+populations and an exhaustive oracle; the target a test per command and
+outcome, with the wire offsets the tools read checked apart from the byte
+order. Both build for the host with sanitizers and for the 68k under vamos,
+where the structures are the wire.

@@ -160,10 +160,10 @@ static BOOL scsi_write_clear(const struct VDriveParent *parent, const struct SCS
 	const UBYTE *cdb = scsi->scsi_Command;
 	const UWORD cdbLength = scsi->scsi_CmdLength;
 	const UBYTE shift = parent->blockShift;
-	struct VDCdbRange range;
+	struct ScsiCdbRange range;
 
-	BOOL decoded = vd_cdb_range(cdb, cdbLength, &range);
-	if (decoded && (range.kind == VD_CDB_WRITE || range.kind == VD_CDB_WRITE_SAME))
+	BOOL decoded = ScsiCdbRange(cdb, cdbLength, &range);
+	if (decoded && (range.kind == CDB_WRITE || range.kind == CDB_WRITE_SAME))
 	{
 		uint64_t end = range.blocks ? (range.lba + range.blocks) << shift : ~(uint64_t)0;
 		return fence_clear(parent, range.lba << shift, end);
@@ -212,7 +212,7 @@ static BOOL scsi_write_clear(const struct VDriveParent *parent, const struct SCS
  *
  * Return: TRUE if the command passes, or is one of the virtual device's own;
  * FALSE if refused, with the CHECK CONDITION status and DATA PROTECT, write
- * protected (07/27h/00) sense already in @scsi (vd_scsi_check())
+ * protected (07/27h/00) sense already in @scsi (ScsiCheckCondition())
  */
 BOOL VDriveScsiAllowed(struct VDriveParent *parent, const struct IORequest *io,
                        struct SCSICmd *scsi)
@@ -227,7 +227,7 @@ BOOL VDriveScsiAllowed(struct VDriveParent *parent, const struct IORequest *io,
 	Permit();
 
 	if (!allowed)
-		vd_scsi_check(scsi, VD_SENSE_WRITE_PROTECTED);
+		ScsiCheckCondition(scsi, SENSE_WRITE_PROTECTED);
 	return allowed;
 }
 

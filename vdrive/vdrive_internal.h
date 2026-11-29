@@ -14,12 +14,14 @@
  *                     commands
  *   vdrive_forward.c  the requests sent to the parent unit, and their completion
  *                     (the host's VDriveComplete())
- *   vdrive_scsi.c     the SCSI target behind HD_SCSICMD, and the CDB decoder the
- *                     fence shares
+ *   vdrive_scsi.c     a unit's SCSI target behind HD_SCSICMD: the shared one
+ *                     (../scsi/scsi_target.h) over the unit's view
  *   vdrive_unit.c     parent records and units: made, looked up, read, freed
  *
  * Names: VDrive*() and VDRIVE_* are the host's (vdrive.h); SCSI_* and
- * struct SCSI* are the SCSI standards' wire formats (vdrive_scsi.h). vd_*(),
+ * struct SCSI* are the SCSI standards' wire formats (../scsi/scsi_wire.h),
+ * Scsi*() and its SENSE_, TARGET_, TRANSFER_ and CDB_ values the shared SCSI
+ * target (../scsi/scsi_target.h), Chs*() the geometry (../geometry). vd_*(),
  * struct VD* and VD_* are what the units share, declared here beside the
  * generic helpers (new_list(), new_ignore_port()); what one unit keeps to itself
  * is static and unprefixed. A function's name puts its object first:
@@ -40,9 +42,10 @@
 #ifndef VDRIVE_INTERNAL_H
 #define VDRIVE_INTERNAL_H
 
-#include "mounter_internal.h"
+#include "../mount/mounter_internal.h"
+#include "../geometry/chs_geometry.h"
+#include "../scsi/scsi_target.h"
 #include "vdrive.h"
-#include "vdrive_scsi.h"
 
 #include <exec/devices.h>
 #include <exec/interrupts.h>
@@ -63,7 +66,7 @@ struct VDUnit
 	                               offline on a medium that cannot be read */
 	ULONG changeCount;
 	struct MinList changeInts;  /* held TD_ADDCHANGEINT requests */
-	ULONG sense;                /* VD_SENSE_*: what REQUEST SENSE returns */
+	enum ScsiSense sense;       /* what REQUEST SENSE returns */
 };
 
 /* A host unit that has had a virtual drive, and the host's handle for it
@@ -188,44 +191,6 @@ LONG vd_forward_abort(struct VDrive *device, struct IOStdReq *client);
 
 /* ---- vdrive_scsi.c: the SCSI target ---------------------------------------- */
 
-/* Sense data in one ULONG: the sense key above SCSI_ASC_*'s ASC and ASCQ. */
-#define VD_SENSE(key, asc)        (((ULONG)(key) << 16) | (asc))
-#define VD_SENSE_KEY(sense)       ((UBYTE)((sense) >> 16))
-#define VD_SENSE_ASC(sense)       ((UBYTE)((sense) >> 8))
-#define VD_SENSE_ASCQ(sense)      ((UBYTE)(sense))
-
-#define VD_SENSE_NONE             VD_SENSE(SCSI_KEY_NO_SENSE, SCSI_ASC_NONE)
-#define VD_SENSE_NOT_PRESENT      VD_SENSE(SCSI_KEY_NOT_READY, SCSI_ASC_MEDIUM_NOT_PRESENT)
-#define VD_SENSE_WRITE_ERROR      VD_SENSE(SCSI_KEY_MEDIUM_ERROR, SCSI_ASC_WRITE_ERROR)
-#define VD_SENSE_READ_ERROR       VD_SENSE(SCSI_KEY_MEDIUM_ERROR, SCSI_ASC_UNRECOVERED_READ)
-#define VD_SENSE_BAD_OPCODE       VD_SENSE(SCSI_KEY_ILLEGAL_REQUEST, SCSI_ASC_INVALID_OPCODE)
-#define VD_SENSE_BAD_LBA          VD_SENSE(SCSI_KEY_ILLEGAL_REQUEST, SCSI_ASC_LBA_OUT_OF_RANGE)
-#define VD_SENSE_BAD_FIELD        VD_SENSE(SCSI_KEY_ILLEGAL_REQUEST, SCSI_ASC_INVALID_FIELD_IN_CDB)
-#define VD_SENSE_WRITE_PROTECTED  VD_SENSE(SCSI_KEY_DATA_PROTECT, SCSI_ASC_WRITE_PROTECTED)
-#define VD_SENSE_NO_RESOURCES     VD_SENSE(SCSI_KEY_ABORTED_COMMAND, SCSI_ASC_NO_RESOURCES)
-
-/* What a CDB that vd_cdb_range() decodes does with its blocks. */
-enum
-{
-	VD_CDB_NONE,                /* it names no block range */
-	VD_CDB_READ,
-	VD_CDB_VERIFY,              /* moves no blocks */
-	VD_CDB_WRITE,               /* WRITE, WRITE AND VERIFY */
-	VD_CDB_WRITE_SAME,
-};
-
-/* The blocks a READ, WRITE, VERIFY or WRITE SAME CDB names (vd_cdb_range()). */
-struct VDCdbRange
-{
-	uint64_t lba;
-	ULONG blocks;               /* 0 with WRITE SAME: to the end of the medium */
-	UBYTE kind;                 /* VD_CDB_* */
-	UBYTE flags;                /* the CDB's flags byte (SCSI_VERIFY_BYTCHK); 0 for a 6-byte one */
-};
-
-BOOL vd_cdb_range(const UBYTE *cdb, UWORD length, struct VDCdbRange *range);
-void vd_scsi_check(struct SCSICmd *scsi, ULONG sense);
-BOOL vd_scsi_fail(struct VDUnit *unit, struct IOStdReq *io, struct SCSICmd *scsi, ULONG sense);
 BOOL vd_scsi_command(struct VDUnit *unit, struct IOStdReq *io, const struct VDView *view,
                      struct VDWrappedIO *draft);
 void vd_scsi_done(struct VDUnit *unit, struct IOStdReq *io, struct SCSICmd *scsi,

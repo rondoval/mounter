@@ -304,8 +304,9 @@ static BOOL command_is_etd(UWORD command)
  * TD_REMCHANGEINT; NSCMD_DEVICEQUERY (device_query()); CMD_UPDATE, ETD_UPDATE
  * and TD_PROTSTATUS while offline, with success and io_Actual 0; the rest of
  * HD_SCSICMD. CMD_CLEAR, the motor and seek commands, CMD_START, CMD_STOP,
- * CMD_RESET and CMD_FLUSH do nothing and succeed; a short TD_GETGEOMETRY or
- * HD_SCSICMD buffer is IOERR_BADLENGTH; anything else is IOERR_NOCMD.
+ * CMD_RESET and CMD_FLUSH do nothing and succeed; a short TD_GETGEOMETRY buffer
+ * is IOERR_BADLENGTH, an HD_SCSICMD without io_Data IOERR_BADADDRESS; anything
+ * else is IOERR_NOCMD.
  * TD_ADDCHANGEINT is held, IOF_QUICK cleared and not replied, until
  * TD_REMCHANGEINT or AbortIO() takes it back.
  */
@@ -404,9 +405,11 @@ static void dev_beginio(struct IOStdReq *io asm("a1"), struct VDrive *device asm
 		return;
 	case HD_SCSICMD:
 	{
-		if (io->io_Length < sizeof(struct SCSICmd) || !io->io_Data)
+		/* io_Length is not looked at: hdwrench.library (HDToolBox 3.9) sets it to
+		 * the CDB's length */
+		if (!io->io_Data)
 		{
-			vd_reply(device, io, IOERR_BADLENGTH);
+			vd_reply(device, io, IOERR_BADADDRESS);
 			return;
 		}
 		struct VDWrappedIO draft;
