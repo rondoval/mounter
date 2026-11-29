@@ -140,7 +140,7 @@ void vd_forward(struct VDrive *device, const struct VDWrappedIO *draft)
 			return;
 		if (draft->scsi)
 		{
-			vd_scsi_fail(draft->unit, client, draft->scsi, VD_SENSE_NO_RESOURCES);
+			ScsiTargetDone(&draft->unit->sense, client, SENSE_NO_RESOURCES);
 		}
 		else
 		{
