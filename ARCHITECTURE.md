@@ -170,6 +170,10 @@ flowchart TD
     node --> boot["added: bootable only before DOS,<br/>for a bootable volume"]
 ```
 
+A failed volume is counted, and one that failed for want of a filesystem leaves
+its recipe's family in the result, so a host built without the mounter's logging can
+still say why a medium mounted nothing.
+
 The order is the point. A volume already mounted on an earlier pass, or one
 that cannot be mounted, never reaches the naming step, so the `renamed` count
 means one thing only: a volume that got a node under a bumped name. When the

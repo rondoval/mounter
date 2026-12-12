@@ -11,6 +11,17 @@ anything worth sending back has to be ported by hand.
 Releases are newest first, each in the same groups: Added, Changed, Fixed,
 Removed, Internal (code structure, no change in behaviour).
 
+## v2.1
+
+### Added
+
+- **`MountResult.failed` and `missingFsKind`:** the volumes on a recognized
+  medium that got no DOS node, and the recipe family of the last one no
+  filesystem served.
+  A release build has no logging of its own, so a medium whose filesystem was
+  missing (a CD with no CD filesystem in ROM, L: or FileSystem.resource)
+  mounted nothing without a word to the host.
+
 ## v2.0
 
 ### Added

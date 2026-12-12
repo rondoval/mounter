@@ -90,6 +90,16 @@ struct MountResult
 	// TRUE if at least one unit carried a medium the mounter recognized, even if
 	// nothing was mounted from it.
 	BOOL recognized;
+	// Volumes on a recognized medium that got no DOS node: no filesystem serves
+	// them (no FileSystem.resource entry for the dostype and, once DOS is up, no
+	// handler file), no DOS name was free, or the node could not be made or
+	// added. A release build has no logging of its own, so this is how the caller
+	// learns why a medium mounted nothing.
+	LONG failed;
+	// The MOUNTFS_* family of the last volume that failed for want of a
+	// filesystem, -1 if none did: the caller's ms->fs entry for it (dosType,
+	// handler) says what is missing.
+	LONG missingFsKind;
 };
 
 // Everything one MountDrive() call needs. Pure input: the mounter never writes

@@ -158,6 +158,8 @@ recognized or the call could not start. `MountResult` breaks that down:
 | `alreadyMounted` | volumes found already mounted and left alone |
 | `renamed` | volumes whose DOS name had to be bumped. Normal for two drives that want the same name; on one drive, the sign of a volume mounted twice |
 | `recognized` | some unit carried a medium the mounter knows |
+| `failed` | volumes on a recognized medium that got no DOS node: no filesystem serves them, no DOS name was free, or the node could not be made or added |
+| `missingFsKind` | the `MOUNTFS_*` family of the last volume no filesystem served, -1 if none: the host's recipe for it names what is missing |
 
 **Pre-DOS and post-DOS.** A boot ROM calls `MountDrive()` before DOS exists:
 what it mounts then can boot. If `res->deferred` is nonzero, call again once

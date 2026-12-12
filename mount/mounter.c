@@ -330,6 +330,7 @@ LONG MountDrive(const struct MountStruct *ms, struct MountResult *res)
 	dbg("SysBase=0x%08lx ExpansionBase=0x%08lx DosBase=0x%08lx\n", (ULONG)md->SysBase, (ULONG)md->ExpansionBase, (ULONG)md->DOSBase);
 	md->creator = ms->creatorName ? ms->creatorName : ms->deviceName;
 	md->flags = ms->flags;
+	md->missingFsKind = -1;
 	md->dmaAlign = ms->dmaAlign;
 	md->configDev = ms->configDev;
 	set_recipes(md, ms);
@@ -345,6 +346,8 @@ cleanup:
 			res->alreadyMounted = md->alreadyMounted;
 			res->renamed        = md->renamed;
 			res->recognized     = md->recognized;
+			res->failed         = md->failed;
+			res->missingFsKind  = md->missingFsKind;
 		}
 		if (md->DOSBase)
 			CloseLibrary(&md->DOSBase->dl_lib);
