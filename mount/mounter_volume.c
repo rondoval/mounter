@@ -493,6 +493,34 @@ static void envec_from_recipe(struct MountData *md, struct Volume *vol)
 }
 
 /**
+ * recipe_kind() - Find the family of a recipe.
+ * @md: mount state; md->fs holds the call's recipes
+ * @fs: one of them
+ *
+ * Return: its MOUNTFS_* index, or -1 if @fs is none of md->fs
+ */
+static LONG recipe_kind(const struct MountData *md, const struct MountFS *fs)
+{
+	for (LONG kind = 0; kind < MOUNTFS_KINDS; kind++) {
+		if (md->fs[kind] == fs)
+			return kind;
+	}
+	return -1;
+}
+
+/**
+ * volume_failed() - Count a volume that gets no DOS node.
+ * @md: mount state; md->failed counts it
+ *
+ * Return: MOUNT_FAILED
+ */
+static enum MountOutcome volume_failed(struct MountData *md)
+{
+	md->failed++;
+	return MOUNT_FAILED;
+}
+
+/**
  * mnt_mount_volume() - Create and add the DeviceNode for one volume.
  * @md:  mount state of the unit being scanned
  * @vol: the volume as its scanner filled it in: nameHint, bootPri, and either
@@ -520,8 +548,8 @@ static void envec_from_recipe(struct MountData *md, struct Volume *vol)
  * extent mounted and nothing was added (md->alreadyMounted and md->mounted count
  * it); MOUNT_DEFERRED if the recipe's filesystem is a handler file and there is
  * no DOS yet (md->deferred counts it); MOUNT_FAILED if no filesystem serves the
- * recipe, no unique DOS name could be made, or MakeDosNode() or AddBootNode()
- * failed
+ * recipe (md->missingFsKind names its family), no unique DOS name could be
+ * made, or MakeDosNode() or AddBootNode() failed (md->failed counts them all)
  */
 enum MountOutcome mnt_mount_volume(struct MountData *md, struct Volume *vol)
 {
@@ -543,9 +571,12 @@ enum MountOutcome mnt_mount_volume(struct MountData *md, struct Volume *vol)
 			mnt_log("No filesystem for dostype 0x%08lx (%s) at block %lu%s\n", vol->fs->dosType,
 			       vol->fs->handler ? (const char *)vol->fs->handler : (const char *)"no handler",
 			       vol->firstBlock, outcome == MOUNT_DEFERRED ? ", until DOS is up" : "");
-			if (outcome == MOUNT_DEFERRED)
+			if (outcome == MOUNT_DEFERRED) {
 				md->deferred++;
-			return outcome;
+				return outcome;
+			}
+			md->missingFsKind = recipe_kind(md, vol->fs);
+			return volume_failed(md);
 		}
 		if (fc.control) {
 			vol->pp.de.de_Control   = (ULONG)MKBADDR(fc.control);
@@ -559,7 +590,7 @@ enum MountOutcome mnt_mount_volume(struct MountData *md, struct Volume *vol)
 	if (!fix_name_collision(md, name, sizeof(name))) {
 		mnt_log("No free DOS name for '%s'\n", (const char *)vol->nameHint);
 		mnt_release_fs(md, &fc);
-		return MOUNT_FAILED;
+		return volume_failed(md);
 	}
 
 	vol->pp.dosname  = name + 1;
@@ -570,12 +601,12 @@ enum MountOutcome mnt_mount_volume(struct MountData *md, struct Volume *vol)
 	if (!dn) {
 		mnt_log("Could not create DosNode\n");
 		mnt_release_fs(md, &fc);
-		return MOUNT_FAILED;
+		return volume_failed(md);
 	}
 	mnt_attach_fs(dn, &fc);
 	if (!add_mount_node(md, vol->bootPri, dn)) {
 		mnt_log("Could not add DosNode '%s'\n", (const char *)(name + 1));
-		return MOUNT_FAILED;
+		return volume_failed(md);
 	}
 	md->mounted++;
 	return MOUNT_OK;

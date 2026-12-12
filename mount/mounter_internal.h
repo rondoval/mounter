@@ -170,6 +170,8 @@ struct MountData
 	LONG deferred;                  /* volumes skipped for want of a loadable handler */
 	LONG alreadyMounted;            /* volumes left alone because this extent is mounted */
 	LONG renamed;                   /* DOS names bumped past a collision */
+	LONG failed;                    /* volumes that got no DOS node */
+	LONG missingFsKind;             /* MOUNTFS_* of the last one no filesystem served, or -1 */
 };
 
 /* ---- volumes ---------------------------------------------------------------- */
@@ -184,7 +186,7 @@ struct ParameterPacket
 };
 
 // What became of one volume. mnt_mount_volume() says what happened, and keeps
-// md->mounted and the md->deferred/alreadyMounted/renamed counters in step with
+// md->mounted and the md->deferred/alreadyMounted/renamed/failed counters in step with
 // it, so the numbers the caller finally sees cannot drift from what the code
 // actually did.
 enum MountOutcome
